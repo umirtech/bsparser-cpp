@@ -892,13 +892,31 @@ inline Mp4Bytes make_stsd_for_track(
     return box("stsd", b);
 }
 
-inline Mp4Bytes make_ftyp() {
+inline Mp4Bytes make_ftyp(const std::vector<TrackConfig>& tracks) {
+    bool hasAvc = false;
+    bool hasHevc = false;
+    for (const TrackConfig& track : tracks) {
+        if (!track.is_video) {
+            continue;
+        }
+        if (track.codec == Codec::Avc) {
+            hasAvc = true;
+        } else if (track.codec == Codec::Hevc) {
+            hasHevc = true;
+        }
+    }
+
     Mp4Bytes b;
     put4(b, "isom"); // major brand
     be32(b, 0x200u); // minor version
     put4(b, "isom");
     put4(b, "iso2");
-    put4(b, "avc1");
+    if (hasAvc) {
+        put4(b, "avc1");
+    }
+    if (hasHevc) {
+        put4(b, "hvc1");
+    }
     put4(b, "mp41");
     return box("ftyp", b);
 }
@@ -957,9 +975,10 @@ inline Mp4Bytes frame_mp4_sample(
 /* Returns the mdat header offset; writes the reserve offset through the
  * out parameter so finish can patch it exactly. */
 inline std::size_t start_mp4_stream(
-    FileSink& sink, std::size_t moov_reserve, std::size_t& reserve_offset_out
+    FileSink& sink, const std::vector<TrackConfig>& tracks,
+    std::size_t moov_reserve, std::size_t& reserve_offset_out
 ) {
-    const Mp4Bytes ftyp = make_ftyp();
+    const Mp4Bytes ftyp = make_ftyp(tracks);
     emit_box(sink, ftyp);
 
     reserve_offset_out = sink.size();

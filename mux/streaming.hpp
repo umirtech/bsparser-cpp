@@ -127,7 +127,7 @@ class MuxerImpl {
                 stream_records_.assign(tracks_.size(), {});
                 const std::size_t reserve = options_.fast_start ? 1u << 20 : 0u;
                 mdat_header_offset_ = detail::start_mp4_stream(
-                    sink_, reserve, reserve_offset_
+                    sink_, tracks_, reserve, reserve_offset_
                 );
                 break;
             }
