@@ -33,6 +33,9 @@ class MuxerImpl {
         options_ = options;
     }
 
+    [[nodiscard]] bool failed() const noexcept { return sink_.failed(); }
+    [[nodiscard]] int lastError() const noexcept { return sink_.lastError(); }
+
     [[nodiscard]]
     const MuxerOptions& options() const noexcept {
         return options_;
@@ -477,6 +480,13 @@ class MuxerImpl {
         // Drain the ordered window in dts order before the trailer is built.
         flush_ordered_all();
 
+        // Never publish a moov for a sink that already failed: the sample
+        // table would describe bytes the file does not contain.
+        if (sink_.failed()) {
+            report_error("mux sink write failed");
+            return false;
+        }
+
         // A stream that never received a sample has no valid container to
         // finish.  Start it now so headers at least exist, then finish.
         if (!stream_started_) {
@@ -669,6 +679,12 @@ class Muxer {
         return impl_ ? impl_->options() : empty;
     }
 
+    [[nodiscard]] bool failed() const noexcept {
+        return impl_ != nullptr && impl_->failed();
+    }
+    [[nodiscard]] int lastError() const noexcept {
+        return impl_ != nullptr ? impl_->lastError() : 0;
+    }
     [[nodiscard]]
     static Muxer create(Container container, const std::string& path,
                         std::size_t expected_size = 0, bool try_mmap = true) {
@@ -683,6 +699,19 @@ class Muxer {
         Muxer m;
         m.impl_ = std::make_shared<detail::MuxerImpl>();
         m.impl_->open_fd(container, fd, close_on_destroy);
+        return m;
+    }
+
+    // Descriptor variant with an explicit sink backend choice.  A
+    // content-resolver fd may accept ftruncate but not extend the file
+    // reliably; callers that know the fd is not a normal file pass
+    // try_mmap=false to use the buffered pwrite path from the start.
+    [[nodiscard]]
+    static Muxer create(Container container, int fd, bool close_on_destroy,
+                        bool try_mmap) {
+        Muxer m;
+        m.impl_ = std::make_shared<detail::MuxerImpl>();
+        m.impl_->open_fd(container, fd, close_on_destroy, 0, try_mmap);
         return m;
     }
 

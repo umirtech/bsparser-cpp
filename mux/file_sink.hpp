@@ -175,12 +175,30 @@ class FileSink {
         }
         switch (backend_) {
             case Backend::Mapped:
-                ensure_capacity(bytes.size());
-                if (map_ != nullptr && map_offset_ + bytes.size() <= map_size_) {
-                    std::memcpy(map_ + map_offset_, bytes.data(), bytes.size());
-                    map_offset_ += bytes.size();
+                // A mapping may refuse to grow (a content-resolver fd can
+                // reject ftruncate).  Dropping the tail silently would leave a
+                // truncated mdat that still advertises the full size, so fall
+                // back to the buffered pwrite path instead.
+                if (!ensure_capacity(bytes.size()) ||
+                    map_ == nullptr ||
+                    map_offset_ + bytes.size() > map_size_) {
+                    if (!fallback_to_buffered()) {
+                        failed_ = true;
+                        if (last_errno_ == 0) last_errno_ = EIO;
+                        break;
+                    }
+                    buffer_.insert(buffer_.end(), bytes.begin(), bytes.end());
                     total_ += bytes.size();
+                    const std::size_t limit =
+                            std::min<std::size_t>(chunk_, kBufferedFlush);
+                    if (buffer_.size() >= limit) {
+                        flush_buffered();
+                    }
+                    break;
                 }
+                std::memcpy(map_ + map_offset_, bytes.data(), bytes.size());
+                map_offset_ += bytes.size();
+                total_ += bytes.size();
                 break;
             case Backend::Buffered: {
                 buffer_.insert(buffer_.end(), bytes.begin(), bytes.end());
@@ -204,7 +222,10 @@ class FileSink {
         switch (backend_) {
             case Backend::Mapped:
                 if (offset > map_size_ || bytes.size() > map_size_ - offset) {
-                    return false;
+                    if (!fallback_to_buffered()) {
+                        return false;
+                    }
+                    return positional_write(offset, bytes);
                 }
                 std::memcpy(map_ + offset, bytes.data(), bytes.size());
                 return true;
@@ -237,6 +258,8 @@ class FileSink {
 #if !defined(_WIN32)
             if (::ftruncate(fd_, static_cast<off_t>(total_)) != 0) {
                 ok = false;
+                failed_ = true;
+                last_errno_ = errno;
             }
             if (map_ != nullptr) {
                 // Sync only the bytes actually written; the mapping is
@@ -259,6 +282,17 @@ class FileSink {
             ok = flush_buffered();
         }
 
+#if !defined(_WIN32)
+        // Force the bytes out before the descriptor is closed.  A FUSE /
+        // content-resolver fd can otherwise report success while the tail is
+        // still in its writeback cache.
+        if (ok && fd_ >= 0 && ::fsync(fd_) != 0) {
+            ok = false;
+            failed_ = true;
+            last_errno_ = errno;
+        }
+#endif
+
         // A finalized path sink is done writing.  Release the OS handle so
         // the file can be reopened or removed on Windows (which forbids
         // deleting a file that still has a writer handle).  Caller-owned fd
@@ -277,8 +311,13 @@ class FileSink {
     }
 
     [[nodiscard]] bool ok() const noexcept {
-        return backend_ != Backend::None;
+        return backend_ != Backend::None && !failed_;
     }
+
+    // True once a write/flush/finalize has hit an unrecoverable OS error.
+    // The muxer can stop early instead of publishing a torn file.
+    [[nodiscard]] bool failed() const noexcept { return failed_; }
+    [[nodiscard]] int lastError() const noexcept { return last_errno_; }
 
     [[nodiscard]] bool mapped() const noexcept {
         return backend_ == Backend::Mapped;
@@ -385,15 +424,45 @@ class FileSink {
     }
 #endif
 
-    void ensure_capacity(std::size_t extra) {
+    bool ensure_capacity(std::size_t extra) {
 #if defined(_WIN32)
         (void)extra; // no growable mapping on Windows
+        return false;
 #else
-        if (backend_ == Backend::Mapped && map_offset_ + extra > map_size_) {
-            (void)grow_map(map_offset_ + extra);
-        }
+        if (backend_ != Backend::Mapped) return false;
+        if (map_offset_ + extra <= map_size_) return true;
+        return grow_map(map_offset_ + extra);
 #endif
     }
+
+#if !defined(_WIN32)
+    // The mapped region could not grow: keep the bytes already written in the
+    // file and switch to the buffered pwrite path for the rest.
+    bool fallback_to_buffered() {
+        if (backend_ == Backend::Buffered) return true;
+        if (backend_ != Backend::Mapped) return false;
+        if (map_ != nullptr) {
+            const std::size_t sync_size =
+                    total_ < map_size_ ? total_ : map_size_;
+            if (sync_size != 0u) {
+                ::msync(map_, sync_size, MS_SYNC);
+            }
+            ::munmap(map_, map_size_);
+            map_ = nullptr;
+            map_size_ = 0;
+            map_offset_ = 0;
+        }
+        // Buffered appends use write(); put the descriptor at the end of the
+        // bytes already in the file.
+        if (::lseek(fd_, static_cast<off_t>(total_), SEEK_SET) == -1) {
+            return false;
+        }
+        backend_ = Backend::Buffered;
+        buffer_.clear();
+        buffer_.reserve(std::min<std::size_t>(chunk_, kBufferedFlush));
+        return true;
+    }
+#endif
 
     bool flush_buffered() {
         if (buffer_.empty()) {
@@ -414,9 +483,13 @@ class FileSink {
                 if (errno == EINTR) {
                     continue;
                 }
+                failed_ = true;
+                last_errno_ = errno;
                 return false;
             }
             if (n == 0) {
+                failed_ = true;
+                last_errno_ = EIO;
                 return false;
             }
             off += static_cast<std::size_t>(n);
@@ -478,6 +551,8 @@ class FileSink {
     std::size_t map_size_ = 0;
     std::size_t map_offset_ = 0;
     bool finished_ = false;
+    bool failed_ = false;
+    int last_errno_ = 0;
     Backend backend_ = Backend::None;
 };
 
