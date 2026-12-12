@@ -319,9 +319,9 @@ void test_animated_gif89a() {
     CHECK(saw_loop_metadata);
     CHECK(saw_app_metadata);
 
-    auto demuxer = bs::demux::Demuxer::init(
-        std::span<const std::uint8_t>(gif.data(), gif.size())
-    );
+    const std::string path = bs_test::temp_path("gif_animated", ".gif");
+    CHECK(bs_test::write_bytes(path, gif));
+    auto demuxer = bs::demux::Demuxer::init(path);
     CHECK(demuxer.ok());
     CHECK(demuxer.container() == Container::Gif);
     CHECK(demuxer.metadata().comment == "hello world");
@@ -339,16 +339,48 @@ void test_animated_gif89a() {
         CHECK(track.image.has_loop_count);
         CHECK(track.image.loop_count == 3);
         CHECK(track.image.global_palette.size() == 12);
+        CHECK(track.image.global_palette[3] == 37);
+        CHECK(track.image.global_palette.data() >= demuxer.data().data());
+        CHECK(track.image.global_palette.data() <
+              demuxer.data().data() + demuxer.data().size());
         CHECK(!track.image.interlaced);
 
         bs::demux::SampleView first;
         CHECK(track.next(first));
+        CHECK(!first.data.empty());
         CHECK(first.pts == 0 && first.duration == 10);
+        CHECK(first.image.x == 0 && first.image.y == 0);
+        CHECK(first.image.width == 4 && first.image.height == 4);
+        CHECK(first.image.delay_num == 10);
+        CHECK(first.image.delay_den == 100);
+        CHECK(first.image.dispose == 2);
+        CHECK(first.image.transparent_index == 1);
+        CHECK(first.image.is_default_image);
+        CHECK(!first.image.interlaced);
+        CHECK(!first.image.has_local_palette);
+        CHECK(first.image.local_palette.empty());
+
         bs::demux::SampleView second;
         CHECK(track.next(second));
+        CHECK(!second.data.empty());
         CHECK(second.pts == 10 && second.duration == 20);
+        CHECK(second.image.x == 1 && second.image.y == 1);
+        CHECK(second.image.width == 2 && second.image.height == 2);
+        CHECK(second.image.delay_num == 20);
+        CHECK(second.image.delay_den == 100);
+        CHECK(second.image.dispose == 1);
+        CHECK(second.image.transparent_index == -1);
+        CHECK(!second.image.is_default_image);
+        CHECK(second.image.interlaced);
+        CHECK(second.image.has_local_palette);
+        CHECK(second.image.local_palette.size() == 6);
+        CHECK(second.image.local_palette[3] == 37);
+        CHECK(second.image.local_palette.data() >= demuxer.data().data());
+        CHECK(second.image.local_palette.data() <
+              demuxer.data().data() + demuxer.data().size());
         CHECK(!track.next(second));
     }
+    bs_test::remove_file(path);
 }
 
 void test_static_gif87a() {
