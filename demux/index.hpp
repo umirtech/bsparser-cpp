@@ -6,11 +6,17 @@
 #include "file_source.hpp"
 #include "stream.hpp"
 
+#include "index_types.hpp"
+
 #include "mp4_demuxer.hpp"
 #include "mkv_demuxer.hpp"
 #include "ts_demuxer.hpp"
 #include "flv_demuxer.hpp"
 #include "avi_demuxer.hpp"
+#include "mp3_demuxer.hpp"
+#include "jpeg_demuxer.hpp"
+#include "png_demuxer.hpp"
+#include "gif_demuxer.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -23,26 +29,6 @@
 namespace bs {
 namespace demux {
 namespace detail {
-
-/*
- * Result of indexing a container: track metadata plus one sample
- * index per track.  Sample payloads are not copied; SampleEntry
- * stores file offsets and sizes.
- */
-struct IndexBuildResult {
-    std::vector<TrackView> tracks;
-    std::vector<std::vector<SampleEntry>> samples;
-
-    /*
-     * Small parameter-set blobs extracted from codec-config boxes.
-     * They are copied once (they are tiny) so the parser can consume
-     * them without reconstructing an Annex-B stream.
-     */
-    std::vector<std::vector<std::uint8_t>> param_sets;
-
-    /* File-level tags (MP4 udta/meta/ilst, MKV Info + Tags). */
-    ContainerMetadata metadata;
-};
 
 inline Codec codec_from_fourcc(const std::string& f) {
     if (f == "avc1" || f == "AVC1" || f == "avc3") return Codec::Avc;

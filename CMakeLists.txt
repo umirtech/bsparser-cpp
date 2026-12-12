@@ -1044,6 +1044,90 @@ foreach(sample IN ITEMS
 endforeach()
 
 #-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -
+#Local format demux tests (image / audio elementary streams)
+#-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -
+
+add_executable(
+    bs_demux_detect_test
+    tests/demux_detect_test.cpp
+)
+
+target_link_libraries(
+    bs_demux_detect_test
+    PRIVATE
+        bs
+)
+
+add_test(
+    NAME bs_demux_detect_test
+    COMMAND bs_demux_detect_test
+)
+
+add_executable(
+    bs_demux_mp3_test
+    tests/demux_mp3_test.cpp
+)
+
+target_link_libraries(
+    bs_demux_mp3_test
+    PRIVATE
+        bs
+)
+
+add_test(
+    NAME bs_demux_mp3_test
+    COMMAND bs_demux_mp3_test
+)
+
+add_executable(
+    bs_demux_jpeg_test
+    tests/demux_jpeg_test.cpp
+)
+
+target_link_libraries(
+    bs_demux_jpeg_test
+    PRIVATE
+        bs
+)
+
+add_test(
+    NAME bs_demux_jpeg_test
+    COMMAND bs_demux_jpeg_test
+)
+
+add_executable(
+    bs_demux_png_test
+    tests/demux_png_test.cpp
+)
+
+target_link_libraries(
+    bs_demux_png_test
+    PRIVATE
+        bs
+)
+
+add_test(
+    NAME bs_demux_png_test
+    COMMAND bs_demux_png_test
+)
+
+add_executable(
+    bs_demux_gif_test
+    tests/demux_gif_test.cpp
+)
+
+target_link_libraries(
+    bs_demux_gif_test
+    PRIVATE
+        bs
+)
+
+add_test(
+    NAME bs_demux_gif_test
+    COMMAND bs_demux_gif_test
+)
+
+#-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -
 #Container mux tests(samples->muxed file->demux round trip)
 #-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -
 
