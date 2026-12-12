@@ -95,7 +95,7 @@ inline demux::Container to_demux(Container c) noexcept {
         case Container::Ivf:
             return demux::Container::Ivf;
         case Container::Wav:
-            return demux::Container::Unknown; // demux has no WAV reader
+            return demux::Container::Wav;
         default:
             return demux::Container::Unknown;
     }
@@ -110,6 +110,8 @@ inline Container from_demux(demux::Container c) noexcept {
             return Container::Mkv;
         case demux::Container::Ivf:
             return Container::Ivf;
+        case demux::Container::Wav:
+            return Container::Wav;
         default:
             return Container::Unknown;
     }
