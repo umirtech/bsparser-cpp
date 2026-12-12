@@ -201,7 +201,8 @@ void test_extension_and_conversion() {
     auto m = bs::mux::Muxer::open(path);
     CHECK(m.ok());
     CHECK(m.container() == bs::mux::Container::Wav);
-    CHECK(bs::mux::to_demux(bs::mux::Container::Wav) == bs::demux::Container::Unknown);
+    CHECK(bs::mux::to_demux(bs::mux::Container::Wav) == bs::demux::Container::Wav);
+    CHECK(bs::mux::from_demux(bs::demux::Container::Wav) == bs::mux::Container::Wav);
     (void)std::filesystem::remove(path, ec);
 }
 

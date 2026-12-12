@@ -40,12 +40,12 @@ and syntax fields (parameter sets, slice/frame headers, SEI, OBUs) — it does
 
 ## Container demuxing
 
-Feed **muxed files directly** — the `demux/` layer auto-detects the container
-and indexes zero-copy elementary-stream samples:
+Feed **muxed files or elementary streams directly** — the `demux/` layer
+auto-detects the container and indexes zero-copy samples:
 
 | Container | Supported codecs |
 |---|---|
-| MP4 / ISO-BMFF | H.264, HEVC, VVC, AV1, VP8, VP9 |
+| MP4 / ISO-BMFF | H.264, HEVC, VVC, AV1, VP8, VP9; AAC audio (M4A) |
 | MPEG-TS | H.264, HEVC, VVC |
 | FLV | H.264, HEVC, VVC, AV1, VP8, VP9 |
 | AVI | H.264, HEVC, VVC, AV1, VP8, VP9 |
@@ -53,9 +53,18 @@ and indexes zero-copy elementary-stream samples:
 | Ogg | VP8, VP9, AV1, HEVC, AVC |
 | MPEG-PS | H.264, HEVC |
 | IVF | VP8, VP9 |
+| WAV | PCM (8/16/24/32-bit integer, 32/64-bit float) |
+| MP3 | MPEG-1/2/2.5 audio, Layer I-III |
+| JPEG | still image |
+| PNG | still image (APNG: default image) |
+| GIF | still / animated image |
 
 MP4 includes fragmented (`moof`) files and files whose `moov` atom is at the
-end.
+end. M4A files are MP4 with AAC audio. JPEG and PNG are static images exposed
+as one whole-file sample; GIF is indexed frame by frame (one sample per frame)
+with per-frame delay, disposal, transparency and palette metadata. Demuxing is
+local-file only — `Demuxer::init()` indexes a complete file or buffer, not a
+live stream.
 
 ### Streaming / zero-copy demuxing
 
@@ -79,7 +88,11 @@ for (auto& track : demuxer.tracks()) {
 `Track` also supports `seek(sample_index)` and `seek_time(pts)`.  The
 `SampleView::mmap_backed` flag tells you whether the span points into mapped
 file memory or a reusable internal buffer.  MP4 support includes fragmented
-(`moof`) files and files whose `moov` atom is at the end.
+(`moof`) files and files whose `moov` atom is at the end.  Image tracks set
+`TrackView::is_image` and expose `TrackView::image` (`ImageInfo`); each sample's
+`SampleView::image` (`ImageFrameInfo`) carries the frame rectangle, delay,
+disposal, transparency and palette info.  Palette spans point into the
+demuxer's file-backed buffer and stay valid while the demuxer is alive.
 
 The CLI uses the same streaming API, parses samples chunk by chunk, and prints
 progress while processing large files.
@@ -98,6 +111,7 @@ must stay alive until then.
 | MP4 / ISO-BMFF | H.264, HEVC, VVC, AV1, VP8, VP9 |
 | MKV / WebM | H.264, HEVC, VVC, AV1, VP8, VP9 |
 | IVF | VP8, VP9 |
+| WAV | PCM (8/16/24/32-bit integer, 32/64-bit float) |
 
 ```cpp
 #include <mux/muxer.hpp>

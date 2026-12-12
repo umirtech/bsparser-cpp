@@ -211,27 +211,51 @@ zero-copy consumer-buffer pool built on top of it.
 
 ## Container demuxing (`demux/`)
 
-A separate layer lets callers feed **muxed files** directly instead of
-pre-extracting an elementary stream.  `demux::sniff()` detects the container.
-The streaming API below is the memory-friendly path and exposes all indexed
-tracks.  The CLI uses it and collects the selected track's samples into a
-contiguous buffer for its report builder.
+A separate layer lets callers feed **muxed files and elementary streams**
+directly instead of pre-extracting an elementary stream.  Demuxing is
+**local-file only**: `FileSource` maps a complete file (path or fd) or wraps a
+caller span, and `DemuxerImpl::build()` indexes the whole input up front.
+`demux::sniff()` detects the container from its signatures, then a single
+switch in `demux/streaming.hpp` dispatches to the per-format `build_*`
+indexer.  The parsers are header-only and zero-copy: they read fields straight
+out of the mapped buffer, and a `SampleEntry` stores only offset, size and
+timing, so a `SampleView` resolves to a span into the source without an
+elementary-stream copy.  The streaming API below exposes all indexed tracks;
+the CLI uses it and collects the selected track's samples into a contiguous
+buffer for its report builder.
 
 - MP4/ISO-BMFF (`mp4_demuxer.hpp`) — walks `moov/trak/mdia/stbl` and rebuilds
   a self-contained elementary stream (parameter sets prepended from `avcC` /
   `hvcC` / `vvcC`).  Fragmented (`moof`) files and files whose `moov` atom is
-  at the end are supported.
-- MPEG-TS (`ts_demuxer.hpp`) — PAT/PMT to the video streams, PES stripped.
+  at the end are supported; M4A is MP4 with AAC audio.
+- MPEG-TS (`ts_demuxer.hpp`) — PAT/PMT to the elementary streams, PES
+  stripped.
 - FLV (`flv_demuxer.hpp`), AVI (`avi_demuxer.hpp`), MKV/WebM
-  (`mkv_demuxer.hpp`) — extract video samples as Annex-B / length-prefixed /
-  OBU / raw-frame spans.
+  (`mkv_demuxer.hpp`) — extract samples as Annex-B / length-prefixed / OBU /
+  raw-frame spans.  MKV lacing (Xiph, fixed and EBML) is decoded into
+  individual frames.
 - Ogg and MPEG-PS are indexed directly in `demux/index.hpp` (Ogg pages/packets
-  to VP8/VP9/AV1/HEVC/AVC spans; PS video PES payload spans).
+  to codec spans; PS PES payload spans).
 - IVF frame headers are indexed directly as VP8/VP9 raw frame spans.
+- WAV (`build_wav` in `demux/index.hpp`) walks the RIFF chunks, derives the
+  PCM codec from `fmt ` (including `WAVE_FORMAT_EXTENSIBLE`) and emits one
+  sample per block-aligned frame.
+- MP3 (`mp3_demuxer.hpp`) parses ID3v2/ID3v1 and APEv2 tags and indexes every
+  MPEG audio frame (per-frame duration), resynchronising over small gaps.
+- JPEG (`jpeg_demuxer.hpp`) reads the marker stream for SOF dimensions and
+  JFIF/Exif/XMP/ICC metadata, and exposes the whole file as one image sample.
+- PNG (`png_demuxer.hpp`) validates IHDR and parses tEXt/iTXt/eXIf/tIME/pHYs/
+  iCCP/colour chunks; an APNG is exposed as its default image, again one
+  sample.
+- GIF (`gif_demuxer.hpp`) handles GIF87a/GIF89a, including animated files: one
+  sample per frame with delay, disposal, blend, transparency and local palette,
+  plus the Netscape loop count.  GIF timing is in centiseconds
+  (`timescale = 100`).
 
-The demux layer is deliberately limited: no laced MKV blocks, no audio/subtitle
-sample extraction.  MP4 includes fragmented (`moof`) files and files whose
-`moov` atom is at the end.
+Audio and subtitle tracks are identified alongside video: `TrackView` carries
+`is_audio` / `is_subtitle`, the audio codec (sample rate, channels, bits per
+sample, codec config) or the subtitle codec name, and their samples are
+indexed like any other track.
 
 ### Streaming / zero-copy API
 
@@ -248,16 +272,27 @@ For raw VP8/VP9 frames that are already extracted from their container, the
 new `NalFramingMode::RawFrame` framing mode parses one frame per sample without
 an IVF wrapper copy.
 
+### Image tracks
+
+Image tracks set `TrackView::is_image` and carry an `ImageInfo` on the track
+(canvas size, bit depth, colour type/components, interlacing, animation and
+loop metadata, global palette).  Every sample carries an `ImageFrameInfo`
+(frame rectangle, delay numerator/denominator, disposal, blend, transparent
+index, local palette, APNG default-image flag).  Palette spans point into the
+demuxer's file-backed buffer, so their lifetime is tied to the demuxer rather
+than to the `SampleView`.  Static images (JPEG, PNG, an APNG's default image)
+are one whole-file sample; GIF is one sample per frame.
+
 ## Container muxing (`mux/`)
 
 The write-side mirror of `demux/`, also header-only and in the `bs::mux`
 namespace. Its public surface is four types: `Container` (`Mp4`, `Mkv`, `Ivf`,
-plus `Unknown`, with `to_demux()` / `from_demux()` converters so output can be
-fed straight back through `Demuxer::init()`), `TrackConfig` (write-side mirror
-of `demux::TrackView`: codec, framing, dimensions, timescale, flags), `Sample`
-(mirror of `demux::SampleView`: a borrowed span plus pts/dts/duration/key and
-framing metadata) and `FileSink` (streaming write-side mirror of
-`demux::FileSource`, with path / fd destinations).
+`Wav`, plus `Unknown`, with `to_demux()` / `from_demux()` converters so output
+can be fed straight back through `Demuxer::init()`), `TrackConfig` (write-side
+mirror of `demux::TrackView`: codec, framing, dimensions, timescale, flags),
+`Sample` (mirror of `demux::SampleView`: a borrowed span plus
+pts/dts/duration/key and framing metadata) and `FileSink` (streaming write-side
+mirror of `demux::FileSource`, with path / fd destinations).
 
 Muxing is streaming-only: every output goes to a path or fd and samples are
 written as they are added, so there is no whole-file in-memory path.
@@ -388,8 +423,10 @@ parser/                   framing, dispatch, syntax parsers, POC trackers,
                           parameter-set managers
 syntax/                   immutable parsed models
 demux/                    streaming Demuxer, zero-copy indexes, mmap FileSource,
-                          container detail parsers (MP4 / MKV / TS / FLV / AVI)
-mux/                      container writers (MP4 / MKV / IVF), Muxer facade,
+                          container + elementary demuxers (MP4 / MKV / TS /
+                          FLV / AVI / Ogg / PS / IVF / WAV / MP3 / JPEG /
+                          PNG / GIF)
+mux/                      container writers (MP4 / MKV / IVF / WAV), Muxer facade,
                           buffered FileSink, zero-copy Track / Sample views
 capi/                     C public API (compiled into bs_capi)
 cli/                      bs_cli: JSON / HTML report exporter
