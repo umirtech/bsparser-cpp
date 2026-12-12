@@ -47,7 +47,10 @@ struct ContainerMetadata {
  * Container formats
  * -----------------------------------------------------------
  */
-enum class Container : std::uint8_t { Unknown, Mp4, MpegTs, Avi, Flv, Ivf, Mkv, Ogg, Ps, Wav };
+enum class Container : std::uint8_t {
+    Unknown, Mp4, MpegTs, Avi, Flv, Ivf, Mkv, Ogg, Ps, Wav,
+    Mp3, Jpeg, Png, Gif
+};
 
 /* Unified codec IDs: demux uses the same bs::Codec values as the parser
  * and the muxer.  This alias keeps source compatibility. */
@@ -57,6 +60,48 @@ using AudioCodec = Codec;
 inline constexpr unsigned audio_bits_per_sample(AudioCodec codec) noexcept {
     return codec_bits_per_sample(codec);
 }
+
+/*
+ * -----------------------------------------------------------
+ * Image metadata
+ * -----------------------------------------------------------
+ *
+ * Static images expose one sample; animated images (GIF) expose
+ * one sample per frame.  Palette spans point into the demuxer's
+ * file-backed buffer (usually an mmap of the input file) and
+ * remain valid while the demuxer is alive.
+ */
+struct ImageInfo {
+    bool animated = false;
+    std::uint32_t canvas_width = 0;
+    std::uint32_t canvas_height = 0;
+    std::uint16_t loop_count = 0;
+    bool has_loop_count = false;
+    std::uint16_t background_index = 0;
+    std::uint8_t pixel_aspect_ratio = 0;
+    std::uint8_t bit_depth = 0;
+    std::uint8_t color_type = 0;
+    std::uint8_t components = 0;
+    bool interlaced = false;
+    bool progressive = false;
+    std::span<const std::uint8_t> global_palette{};
+};
+
+struct ImageFrameInfo {
+    std::uint32_t x = 0;
+    std::uint32_t y = 0;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::uint16_t delay_num = 0;
+    std::uint16_t delay_den = 100;
+    std::uint8_t dispose = 0;
+    std::uint8_t blend = 0;
+    std::int16_t transparent_index = -1;
+    bool interlaced = false;
+    bool has_local_palette = false;
+    std::span<const std::uint8_t> local_palette{};
+    bool is_default_image = false;
+};
 
 /*
  * -----------------------------------------------------------
@@ -73,6 +118,10 @@ inline constexpr unsigned audio_bits_per_sample(AudioCodec codec) noexcept {
  *          until seek() / close() / demuxer destruction.
  *   false  the span points into a small internal / borrowed buffer;
  *          copy it if it must outlive the next next() call.
+ *
+ * Image palette spans follow the same lifetime: they point into the
+ * demuxer's file-backed buffer and remain valid while the demuxer
+ * is alive.
  */
 struct TrackView {
     std::uint32_t id = 0;
@@ -88,6 +137,10 @@ struct TrackView {
     bool is_video = false;
     bool is_audio = false;
     bool is_subtitle = false;
+    bool is_image = false;
+
+    /* Image configuration (meaningful when is_image is true). */
+    ImageInfo image{};
 
     /* Audio configuration (meaningful when is_audio is true). */
     AudioCodec audio_codec = AudioCodec::Unknown;
@@ -120,6 +173,9 @@ struct SampleView {
     NalFramingMode framing = NalFramingMode::AnnexB;
     bool mmap_backed = false;
 
+    /* Per-frame image metadata (meaningful for image tracks). */
+    ImageFrameInfo image{};
+
     [[nodiscard]]
     explicit operator bool() const noexcept {
         return !data.empty();
@@ -140,6 +196,9 @@ struct SampleEntry {
     bool is_key = true;
 
     NalFramingMode framing = NalFramingMode::AnnexB;
+
+    /* Per-frame image metadata (meaningful for image tracks). */
+    ImageFrameInfo image{};
 
     /* Small parameter-set blob owned by the demuxer (not file-backed). */
     bool is_param_set = false;

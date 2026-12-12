@@ -275,6 +275,8 @@ void test_interleaved_av_from_corpus() {
         }
         break;
     }
+    CHECK(video_count > 0);
+    CHECK(audio_count == video_count);
     CHECK(m.finalize());
 
     auto d = bs::demux::Demuxer::init(path);
@@ -290,7 +292,8 @@ void test_interleaved_av_from_corpus() {
                     CHECK(t.sampleCount() > 0);
                 }
                 if (t.is_audio) {
-                    saw_audio = true; // demux indexes audio metadata, not samples
+                    saw_audio = true;
+                    CHECK(t.sampleCount() > 0);
                 }
             }
             CHECK(saw_video);
@@ -363,7 +366,7 @@ void test_other_containers_streaming() {
         CHECK(count == 10u);
         (void)std::filesystem::remove(path, ec);
     }
-    {   // WAV (PCM) — demuxer has no WAV reader, verify header bytes only.
+    {   // WAV (PCM) — verify the header bytes and demux the result back.
         const std::string path = bs_test::temp_dir() + "/mux_stream_other.wav";
         std::error_code ec;
         (void)std::filesystem::remove(path, ec);
@@ -397,6 +400,22 @@ void test_other_containers_streaming() {
         };
         CHECK(le32(40) == 40u);
         CHECK(le32(4) == 76u);
+
+        auto d = bs::demux::Demuxer::init(path);
+        CHECK(d.ok());
+        if (d.ok()) {
+            CHECK(d.container() == bs::demux::Container::Wav);
+            auto ts = d.tracks();
+            CHECK(ts.size() == 1);
+            if (!ts.empty()) {
+                CHECK(ts[0].is_audio);
+                CHECK(ts[0].audio_codec == bs::mux::AudioCodec::Pcm16);
+                CHECK(ts[0].sample_rate == 8000u);
+                CHECK(ts[0].channels == 1u);
+                // 10 four-byte PCM samples at 16-bit mono = 20 frames.
+                CHECK(ts[0].sampleCount() == 20);
+            }
+        }
         (void)std::filesystem::remove(path, ec);
     }
 }

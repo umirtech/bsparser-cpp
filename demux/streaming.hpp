@@ -85,6 +85,18 @@ class DemuxerImpl {
                 case Container::Wav:
                     ok = build_wav(source_, index_);
                     break;
+                case Container::Mp3:
+                    ok = build_mp3(source_, index_);
+                    break;
+                case Container::Jpeg:
+                    ok = build_jpeg(source_, index_);
+                    break;
+                case Container::Png:
+                    ok = build_png(source_, index_);
+                    break;
+                case Container::Gif:
+                    ok = build_gif(source_, index_);
+                    break;
                 default:
                     return false;
             }
@@ -104,6 +116,11 @@ class DemuxerImpl {
      * see a meaningful value; the last sample keeps its predecessor's. */
     void fill_missing_durations() {
         for (std::size_t t = 0; t < index_.samples.size(); ++t) {
+            /* Image tracks (notably GIF) carry their own delay information;
+             * never overwrite it with PTS deltas. */
+            if (t < index_.tracks.size() && index_.tracks[t].is_image) {
+                continue;
+            }
             auto& samples = index_.samples[t];
             bool any_missing = false;
             for (const auto& s : samples) {
@@ -219,6 +236,7 @@ class Track : public TrackView {
         sv.duration = e.duration;
         sv.is_key = e.is_key;
         sv.framing = e.framing;
+        sv.image = e.image;
 
         if (e.is_param_set) {
             const auto& ps = impl_->index_.param_sets[index_];
@@ -402,6 +420,7 @@ class InterleavedReader {
         sv.duration = e.duration;
         sv.is_key = e.is_key;
         sv.framing = e.framing;
+        sv.image = e.image;
         if (e.is_param_set) {
             const auto& ps = impl_->index_.param_sets[best];
             sv.data = std::span<const std::uint8_t>(ps.data(), e.size);
