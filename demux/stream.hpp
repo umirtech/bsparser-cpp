@@ -197,6 +197,9 @@ struct SampleEntry {
 
     NalFramingMode framing = NalFramingMode::AnnexB;
 
+    /* Per-frame image metadata (meaningful for image tracks). */
+    ImageFrameInfo image{};
+
     /* Small parameter-set blob owned by the demuxer (not file-backed). */
     bool is_param_set = false;
 };

@@ -236,6 +236,7 @@ class Track : public TrackView {
         sv.duration = e.duration;
         sv.is_key = e.is_key;
         sv.framing = e.framing;
+        sv.image = e.image;
 
         if (e.is_param_set) {
             const auto& ps = impl_->index_.param_sets[index_];
@@ -419,6 +420,7 @@ class InterleavedReader {
         sv.duration = e.duration;
         sv.is_key = e.is_key;
         sv.framing = e.framing;
+        sv.image = e.image;
         if (e.is_param_set) {
             const auto& ps = impl_->index_.param_sets[best];
             sv.data = std::span<const std::uint8_t>(ps.data(), e.size);
