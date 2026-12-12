@@ -136,6 +136,9 @@ enum class Codec : std::uint16_t {
 
     /* Subtitle / text. */
     Subrip, Webvtt, Tx3g, Pgs, DvbSub,
+
+    /* Image codecs. */
+    Jpeg, Png, Gif,
 };
 
 [[nodiscard]]
@@ -151,6 +154,11 @@ inline constexpr bool is_audio_codec(Codec c) noexcept {
 [[nodiscard]]
 inline constexpr bool is_subtitle_codec(Codec c) noexcept {
     return c >= Codec::Subrip && c <= Codec::DvbSub;
+}
+
+[[nodiscard]]
+inline constexpr bool is_image_codec(Codec c) noexcept {
+    return c >= Codec::Jpeg && c <= Codec::Gif;
 }
 
 [[nodiscard]]
@@ -210,6 +218,9 @@ inline const char* codec_name(Codec c) noexcept {
         case Codec::Tx3g: return "tx3g";
         case Codec::Pgs: return "pgs";
         case Codec::DvbSub: return "dvb_subtitle";
+        case Codec::Jpeg: return "jpeg";
+        case Codec::Png: return "png";
+        case Codec::Gif: return "gif";
         default: return "unknown";
     }
 }
