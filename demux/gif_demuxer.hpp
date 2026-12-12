@@ -49,17 +49,9 @@ inline std::size_t palette_bytes(std::uint8_t packed) noexcept {
     return std::size_t{3} << ((packed & 0x07u) + 1u);
 }
 
-/*
- * The shared SampleEntry model currently has no per-sample ImageFrameInfo
- * member.  Attach the frame info when that member appears, so this demuxer
- * picks up the plumbing without a follow-up edit (the public Track::next()
- * path will still need its matching copy).
- */
-template <typename Entry>
-inline void attach_image_info(Entry& entry, const ImageFrameInfo& info) {
-    if constexpr (requires { entry.image = info; }) {
-        entry.image = info;
-    }
+/* Copy parsed frame metadata onto the sample index entry. */
+inline void attach_image_info(SampleEntry& entry, const ImageFrameInfo& info) {
+    entry.image = info;
 }
 
 class Parser {
@@ -388,8 +380,7 @@ class Parser {
 
 /*
  * Parse a GIF into track image info plus one record per frame.  Exposed at
- * detail scope so tests can validate the per-frame ImageFrameInfo that the
- * shared SampleEntry model cannot carry yet.
+ * detail scope so tests can validate the per-frame parsing directly.
  */
 inline bool parse_gif(
     FileSource& src, ParseResult& out, std::size_t max_frames = kMaxFrames
