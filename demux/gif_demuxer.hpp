@@ -110,7 +110,7 @@ class Parser {
 
     [[nodiscard]]
     bool has(std::size_t n) const noexcept {
-        return n <= data_.size() - pos_;
+        return pos_ <= data_.size() && n <= data_.size() - pos_;
     }
 
     [[nodiscard]]

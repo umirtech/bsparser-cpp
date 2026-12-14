@@ -6,6 +6,7 @@
 #include "es_reconstruct.hpp"
 #include "stream.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <span>
@@ -63,30 +64,39 @@ struct Box {
 inline Box box_at(std::span<const std::uint8_t> d, std::size_t p) {
     Box b;
     b.start = p;
+    b.data = p;
+    b.end = p;
 
-    if (p + 8 > d.size()) {
+    if (p > d.size() || d.size() - p < 8u) {
         return b;
     }
 
     std::uint64_t size = read_u32(d, p);
+    std::size_t header_size = 8u;
 
     if (size == 1) {
-        if (p + 16 > d.size()) {
+        if (d.size() - p < 16u) {
             return b;
         }
         size = read_u64(d, p + 8);
-        b.data = p + 16;
+        header_size = 16u;
     } else if (size == 0) {
         size = d.size() - p;
-        b.data = p + 8;
-    } else {
-        b.data = p + 8;
     }
 
-    b.end = p + static_cast<std::size_t>(size);
-    if (b.end > d.size()) {
-        b.end = d.size();
+    /*
+     * The declared size includes the box header.  An extended-size box
+     * with largesize < 16 is invalid; accepting it used to invert the
+     * [data, end) interval and make `end - data` underflow.  Return an
+     * empty box so every caller stops its walk instead.
+     */
+    if (size < header_size) {
+        return b;
     }
+
+    const std::uint64_t remaining = d.size() - p;
+    b.data = p + header_size;
+    b.end = size > remaining ? d.size() : p + static_cast<std::size_t>(size);
 
     return b;
 }
@@ -189,9 +199,11 @@ inline VideoEntry parse_stsd(std::span<const std::uint8_t> d, std::size_t stsd_p
                 if (is_fourcc(d, q + 4, "hvcC") || is_fourcc(d, q + 4, "avcC") ||
                     is_fourcc(d, q + 4, "vvcC") || is_fourcc(d, q + 4, "av1C")) {
                     Box cfg = box_at(d, q);
-                    e.config_offset = cfg.data;
-                    e.config_size = cfg.end - cfg.data;
-                    break;
+                    if (cfg.end > cfg.data && cfg.data <= entry.end) {
+                        e.config_offset = cfg.data;
+                        e.config_size = std::min(cfg.end, entry.end) - cfg.data;
+                        break;
+                    }
                 }
             }
 
@@ -272,9 +284,11 @@ inline AudioEntry parse_stsd_audio(std::span<const std::uint8_t> d, std::size_t 
             for (std::size_t q = p + 8; q + 8 <= entry.end; ++q) {
                 if (is_fourcc(d, q + 4, "esds")) {
                     Box cfg = box_at(d, q);
-                    e.config_offset = cfg.data;
-                    e.config_size = cfg.end - cfg.data;
-                    break;
+                    if (cfg.end > cfg.data && cfg.data <= entry.end) {
+                        e.config_offset = cfg.data;
+                        e.config_size = std::min(cfg.end, entry.end) - cfg.data;
+                        break;
+                    }
                 }
             }
             return e;

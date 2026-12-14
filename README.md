@@ -148,9 +148,10 @@ file-derived offsets/sizes, cap attacker-controlled counts and metadata string
 lengths, and `Demuxer::init()` never throws — a malformed file simply returns
 an uninitialized demuxer. Tiny hand-crafted malformed fixtures
 (`tests/fuzz/corpus/malicious/`) cover previously vulnerable paths (AVI chunk
-sizes, fragmented-MP4 offsets, truncated `stsz`/`stts`, Ogg segment tables)
-and run as CTest cases. Real samples from samples.mplayerhq.hu (all < 5 MB)
-and the fixtures were exercised under ASan/UBSan with no errors.
+sizes, extended-size MP4 codec boxes, fragmented-MP4 offsets, truncated
+`stsz`/`stts`, Ogg segment tables) and run as CTest cases. Real samples from
+samples.mplayerhq.hu (all < 5 MB) and the fixtures were exercised under
+ASan/UBSan with no errors.
 
 The MP4 writer also emits an `stss` sync-sample table when keyframes and
 non-keyframes are mixed, so keyframe flags survive a remux. Metadata strings

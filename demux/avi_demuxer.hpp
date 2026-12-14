@@ -62,7 +62,7 @@ inline Chunk chunk_at(std::span<const std::uint8_t> d, std::size_t p) {
     Chunk c;
     c.start = p;
 
-    if (p + 8 > d.size()) {
+    if (p > d.size() || d.size() - p < 8u) {
         return c;
     }
 
@@ -72,10 +72,11 @@ inline Chunk chunk_at(std::span<const std::uint8_t> d, std::size_t p) {
 
     c.size = size;
     c.data = p + 8;
-    c.end = c.data + size + (size & 1u);
-    if (c.end > d.size()) {
-        c.end = d.size();
-    }
+    /* Use 64-bit arithmetic so a 4 GiB declared size cannot wrap the
+     * word-alignment padding on 32-bit targets. */
+    const std::uint64_t padded = static_cast<std::uint64_t>(size) + (size & 1u);
+    c.end = padded > d.size() - c.data ? d.size()
+                                       : c.data + static_cast<std::size_t>(padded);
 
     c.is_list = std::memcmp(c.fourcc, "LIST", 4) == 0;
 

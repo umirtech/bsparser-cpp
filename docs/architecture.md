@@ -239,7 +239,10 @@ buffer for its report builder.
 - IVF frame headers are indexed directly as VP8/VP9 raw frame spans.
 - WAV (`build_wav` in `demux/index.hpp`) walks the RIFF chunks, derives the
   PCM codec from `fmt ` (including `WAVE_FORMAT_EXTENSIBLE`) and emits one
-  sample per block-aligned frame.
+  sample per block-aligned frame. Very long PCM files (over one million
+  frames) are coalesced into equal-duration runs of whole frames so the
+  in-memory index stays bounded without changing the indexed byte span or
+  timing.
 - MP3 (`mp3_demuxer.hpp`) parses ID3v2/ID3v1 and APEv2 tags and indexes every
   MPEG audio frame (per-frame duration), resynchronising over small gaps.
 - JPEG (`jpeg_demuxer.hpp`) reads the marker stream for SOF dimensions and

@@ -1194,6 +1194,7 @@ target_link_libraries(
 
 foreach(fixture IN ITEMS
     avi_bad_chunk.avi
+    mp4_avcc_extsize.mp4
     mp4_bad_fragsize.mp4
     mp4_bad_stsz.mp4
     ogg_bad_segments.ogg

@@ -178,6 +178,39 @@ class DemuxerImpl {
 
 /*
  * -----------------------------------------------------------
+ * Sample payload bounds guard
+ * -----------------------------------------------------------
+ *
+ * Container parsers are expected to emit in-range offsets, but the
+ * sample index is built from attacker-controlled sizes and offsets.
+ * Validate once more at the API boundary so a parser bug cannot turn
+ * into an out-of-bounds span (and later an out-of-bounds read).
+ */
+namespace detail {
+
+inline std::span<const std::uint8_t> sample_payload(
+    const FileSource& source,
+    std::span<const std::uint8_t> param_sets,
+    const SampleEntry& entry
+) {
+    if (entry.is_param_set) {
+        if (entry.size > param_sets.size()) {
+            return {};
+        }
+        return param_sets.first(entry.size);
+    }
+
+    const auto data = source.data();
+    if (entry.offset > data.size() || entry.size > data.size() - entry.offset) {
+        return {};
+    }
+    return data.subspan(entry.offset, entry.size);
+}
+
+}  // namespace detail
+
+/*
+ * -----------------------------------------------------------
  * Track handle
  * -----------------------------------------------------------
  *
@@ -239,11 +272,15 @@ class Track : public TrackView {
         sv.image = e.image;
 
         if (e.is_param_set) {
-            const auto& ps = impl_->index_.param_sets[index_];
-            sv.data = std::span<const std::uint8_t>(ps.data(), e.size);
+            const auto ps = index_ < impl_->index_.param_sets.size()
+                                ? std::span<const std::uint8_t>(
+                                      impl_->index_.param_sets[index_]
+                                  )
+                                : std::span<const std::uint8_t>{};
+            sv.data = detail::sample_payload(impl_->source_, ps, e);
             sv.mmap_backed = false;
         } else {
-            sv.data = impl_->source_.data().subspan(e.offset, e.size);
+            sv.data = detail::sample_payload(impl_->source_, {}, e);
             sv.mmap_backed = impl_->source_.mmap_backed();
         }
 
@@ -422,11 +459,15 @@ class InterleavedReader {
         sv.framing = e.framing;
         sv.image = e.image;
         if (e.is_param_set) {
-            const auto& ps = impl_->index_.param_sets[best];
-            sv.data = std::span<const std::uint8_t>(ps.data(), e.size);
+            const auto ps = best < impl_->index_.param_sets.size()
+                                ? std::span<const std::uint8_t>(
+                                      impl_->index_.param_sets[best]
+                                  )
+                                : std::span<const std::uint8_t>{};
+            sv.data = detail::sample_payload(impl_->source_, ps, e);
             sv.mmap_backed = false;
         } else {
-            sv.data = impl_->source_.data().subspan(e.offset, e.size);
+            sv.data = detail::sample_payload(impl_->source_, {}, e);
             sv.mmap_backed = impl_->source_.mmap_backed();
         }
         out = sv;

@@ -186,6 +186,47 @@ void test_wav_timing_regression() {
     bs_test::remove_file(path);
 }
 
+void test_wav_dense_index_is_bounded() {
+    /*
+     * A one-byte block (8-bit mono) is legal, so a caller must not be able
+     * to turn a modest file into one index entry per byte.  The demuxer
+     * groups whole frames once the budget is exceeded, keeping full byte
+     * coverage and exact frame timing.
+     */
+    const std::string path = bs_test::temp_path("p2_wav_dense", ".wav");
+    constexpr std::size_t kFrames = 1000001u;
+    std::vector<std::uint8_t> d;
+    d.reserve(44u + kFrames);
+    const auto tag = [&](const char* s) { for (int i = 0; i < 4; ++i) d.push_back(s[i]); };
+    tag("RIFF"); put32(d, 36 + static_cast<std::uint32_t>(kFrames)); tag("WAVE");
+    tag("fmt "); put32(d, 16); put16(d, 1); put16(d, 1);
+    put32(d, 8000); put32(d, 8000); put16(d, 1); put16(d, 8);
+    tag("data"); put32(d, static_cast<std::uint32_t>(kFrames));
+    d.resize(d.size() + kFrames, 0x80u);
+    CHECK(bs_test::write_bytes(path, d));
+
+    auto demux = bs::demux::Demuxer::init(path);
+    CHECK(demux.ok());
+    if (demux.ok()) {
+        auto t = demux.track(0);
+        CHECK(t.sampleCount() > 0);
+        CHECK(t.sampleCount() <= 1000000u);
+
+        CHECK(t.seek(t.sampleCount() - 1));
+        auto last = t.next();
+        CHECK(last);
+        CHECK(last.pts + last.duration == static_cast<std::int64_t>(kFrames));
+        CHECK(!last.data.empty());
+
+        CHECK(t.seek(0));
+        auto first = t.next();
+        CHECK(first);
+        CHECK(first.pts == 0);
+        CHECK(first.duration >= 1);
+    }
+    bs_test::remove_file(path);
+}
+
 void ogg_page(
     std::vector<std::uint8_t>& d, std::uint8_t type, std::uint64_t granule,
     std::uint32_t serial, std::uint32_t seq, const std::vector<std::uint8_t>& packet
@@ -289,6 +330,7 @@ int main() {
     test_ts_audio();
     test_keyframe_seek();
     test_wav_timing_regression();
+    test_wav_dense_index_is_bounded();
     test_ogg_granule_regression();
     test_flv_mixed_codec_regression();
     if (g_failures != 0) {

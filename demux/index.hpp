@@ -550,7 +550,9 @@ inline void parse_moov_tracks(
                         ? 18u
                         : (pt.entry.fourcc == "vvc1" ? 14u : 4u);
 
-                if (pt.entry.config_size > lso) {
+                if (pt.entry.config_size > lso &&
+                    pt.entry.config_offset <= data.size() &&
+                    pt.entry.config_size <= data.size() - pt.entry.config_offset) {
                     pt.view.length_size =
                         static_cast<unsigned>(data[pt.entry.config_offset + lso] & 3u) + 1u;
                 }
@@ -599,14 +601,14 @@ inline std::vector<std::uint8_t> extract_avc_param_sets(
 ) {
     std::vector<std::uint8_t> out;
 
-    if (entry.config_size < 7) {
+    if (entry.config_size < 7 || entry.config_offset > data.size() ||
+        data.size() - entry.config_offset < 6u) {
         return out;
     }
 
     const std::size_t limit =
-        entry.config_offset <= data.size()
-            ? std::min(entry.config_offset + entry.config_size, data.size())
-            : data.size();
+        entry.config_offset +
+        std::min(entry.config_size, data.size() - entry.config_offset);
 
     const std::uint8_t num_sps = data[entry.config_offset + 5] & 0x1Fu;
     std::size_t p = entry.config_offset + 6;
@@ -658,7 +660,11 @@ inline std::vector<std::uint8_t> extract_param_sets(
 
     if (entry.fourcc == "hvc1" || entry.fourcc == "hev1" || entry.fourcc == "vvc1") {
         std::vector<std::uint8_t> tmp;
-        es::prepend_param_sets(tmp, data.subspan(entry.config_offset, entry.config_size), true);
+        if (entry.config_offset <= data.size()) {
+            const std::size_t n =
+                std::min(entry.config_size, data.size() - entry.config_offset);
+            es::prepend_param_sets(tmp, data.subspan(entry.config_offset, n), true);
+        }
         out = std::move(tmp);
     }
 
@@ -1017,6 +1023,13 @@ inline void build_fragment_samples(
                     const std::uint32_t sample_count = read_u32(data, p);
                     p += 4;
 
+                    /* A trun may declare billions of samples.  Each accepted
+                     * entry costs a SampleEntry, so cap the walk like stsz
+                     * does; otherwise a tiny file can exhaust memory. */
+                    constexpr std::uint32_t kMaxFragmentSamples = 1000000u;
+                    const std::uint32_t process_count =
+                        std::min(sample_count, kMaxFragmentSamples);
+
                     int64_t data_offset = 0;
                     if ((flags & 0x000001u) != 0) {
                         if (p + 4 <= b.end) {
@@ -1047,7 +1060,7 @@ inline void build_fragment_samples(
                                            static_cast<std::uint64_t>(data_offset);
                     std::int64_t elapsed = 0;
 
-                    for (std::uint32_t i = 0; i < sample_count; ++i) {
+                    for (std::uint32_t i = 0; i < process_count; ++i) {
                         std::uint32_t duration = default_duration;
                         std::uint32_t size = default_size;
                         std::uint32_t sample_flags = default_flags;
@@ -1074,6 +1087,9 @@ inline void build_fragment_samples(
                             p += 4;
                         }
                         if ((flags & 0x000800u) != 0) {
+                            if (p + 4 > b.end) {
+                                break;
+                            }
                             p += 4;
                         }
 
@@ -1084,12 +1100,13 @@ inline void build_fragment_samples(
                         for (auto& pt : tracks) {
                             if (pt.view.id == track_id &&
                                 (pt.view.is_video || pt.view.is_audio)) {
+                                if (size == 0 || offset > data.size() ||
+                                    size > data.size() - offset) {
+                                    break;  // skip out-of-range fragment sample
+                                }
                                 SampleEntry e;
                                 e.offset = static_cast<std::size_t>(offset);
                                 e.size = size;
-                                if (offset > data.size() || size > data.size() - offset) {
-                                    break;  // skip out-of-range fragment sample
-                                }
                                 e.dts = static_cast<std::int64_t>(base_decode_time) + elapsed;
                                 e.pts = e.dts + composition_offset;
                                 e.duration = duration;
@@ -2349,7 +2366,8 @@ inline bool ts_sample_is_key(
     std::span<const std::uint8_t> data, std::size_t offset, std::size_t size, Codec codec,
     bool is_audio
 ) {
-    if (is_audio || size == 0 || offset + size > data.size()) {
+    if (is_audio || size == 0 || offset > data.size() ||
+        size > data.size() - offset) {
         return true; // every audio access unit is independently decodable
     }
     const auto p = data.subspan(offset, size);
@@ -2451,7 +2469,8 @@ inline bool build_ts(FileSource& src, IndexBuildResult& out) {
         bool have_pts = false;
 
         const auto emit = [&]() {
-            if (!open || size == 0 || start + size > data.size()) {
+            if (!open || size == 0 || start > data.size() ||
+                size > data.size() - start) {
                 return;
             }
             SampleEntry e;
@@ -3276,7 +3295,7 @@ inline bool build_ivf(FileSource& src, IndexBuildResult& out) {
 
         const std::size_t offset = pos + 12;
 
-        if (offset + size > data.size()) {
+        if (offset > data.size() || size > data.size() - offset) {
             break;
         }
 
@@ -3889,7 +3908,7 @@ inline bool build_wav(FileSource& src, IndexBuildResult& out) {
             (static_cast<std::uint32_t>(data[p + 5]) << 8) |
             (static_cast<std::uint32_t>(data[p + 6]) << 16) |
             (static_cast<std::uint32_t>(data[p + 7]) << 24);
-        if (p + 8 + chunk_size > data.size()) {
+        if (chunk_size > data.size() - p - 8u) {
             break;
         }
         if (std::memcmp(data.data() + p, "fmt ", 4) == 0 && chunk_size >= 16) {
@@ -3949,28 +3968,50 @@ inline bool build_wav(FileSource& src, IndexBuildResult& out) {
     v.timescale = rate != 0u ? rate : 1000u;
     v.mmap_backed = src.mmap_backed();
 
-    // Emit one sample per block-aligned frame.
+    /*
+     * Emit one sample per block-aligned frame, except for very long PCM
+     * files.  A one-byte frame size is legal (8-bit mono), so a large WAV
+     * would otherwise create one ~100-byte SampleEntry per input byte and
+     * could exhaust memory on a modest file.  Past a fixed budget, group
+     * whole frames into equal-duration samples: every byte is still
+     * indexed and the time span is unchanged, only the granularity drops.
+     */
+    constexpr std::size_t kMaxPcmSamples = 1000000u;
     const std::size_t align = block_align != 0u ? block_align
                                                 : static_cast<std::size_t>(channels) * (bits / 8u);
     if (align == 0u) {
         return false;
     }
     const std::size_t limit = std::min<std::size_t>(data_size, data.size() - data_pos);
-    std::uint64_t frame_index = 0;
-    for (std::size_t off = 0; off + align <= limit; off += align) {
+    const std::size_t total_frames = limit / align;
+    if (total_frames == 0u) {
+        return false;
+    }
+
+    const std::size_t frames_per_sample =
+        total_frames / kMaxPcmSamples + (total_frames % kMaxPcmSamples != 0u);
+    const std::size_t group_count =
+        total_frames / frames_per_sample +
+        (total_frames % frames_per_sample != 0u);
+
+    out.samples[0].reserve(group_count);
+
+    std::size_t frame_index = 0;
+    while (frame_index < total_frames) {
+        const std::size_t count =
+            std::min(frames_per_sample, total_frames - frame_index);
         SampleEntry e;
-        e.offset = data_pos + off;
-        e.size = align;
-        // One block-aligned frame is one sample period.  The track timescale
-        // is the sample rate, so pts/dts advance by 1 tick per frame (not by
-        // a byte count), and duration is a single tick.
+        e.offset = data_pos + frame_index * align;
+        e.size = count * align;
+        // The track timescale is the sample rate and pts/dts advance by
+        // frame ticks (not by bytes), so grouped samples keep exact timing.
         e.pts = static_cast<std::int64_t>(frame_index);
         e.dts = e.pts;
-        e.duration = 1;
+        e.duration = static_cast<std::int64_t>(count);
         e.is_key = true;
         e.framing = NalFramingMode::RawFrame;
         out.samples[0].push_back(e);
-        ++frame_index;
+        frame_index += count;
     }
     v.sample_count = out.samples[0].size();
     return !out.samples[0].empty();

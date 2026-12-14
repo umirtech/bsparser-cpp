@@ -7,6 +7,7 @@
  * These tiny fixtures are hand-crafted to hit specific parser paths that
  * previously produced out-of-bounds spans / reads:
  *   - AVI video chunk with a 4 GiB declared size in a 172-byte file
+ *   - MP4 avcC box using an extended size smaller than its own header
  *   - MP4 fragmented sample with a near-UINT64_MAX data offset
  *   - MP4 stsz box truncated so its sample-count field is at EOF
  *   - Ogg page header claiming 255 segments with no segment table
